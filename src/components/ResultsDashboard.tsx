@@ -1,5 +1,6 @@
 "use client";
 
+import { PatientResultsPdfDocument } from "@/components/PatientResultsPdfDocument";
 import { Button } from "@/components/ui/Button";
 import {
   Card,
@@ -8,14 +9,26 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/Card";
+import { registerPdfFonts } from "@/lib/pdf/registerFonts";
 import {
-  CRITERION_LABELS,
-  getFlaggedBiomarkers,
-  type QualificationResult,
-} from "@/utils/qualificationEngine";
+  BIOMARKER_INFO,
+  MEDICAL_DISCLAIMER,
+  buildPatientClinicalSummary,
+  type ClinicalComment,
+} from "@/utils/clinicalComments";
+import type { QualificationResult } from "@/utils/qualificationEngine";
 import type { BloodMarkersFormValues, DemographicsFormValues } from "@/utils/schema";
-import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { cn } from "@/utils/cn";
+import { pdf } from "@react-pdf/renderer";
+import { format } from "date-fns";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  Info,
+  Loader2,
+} from "lucide-react";
+import { useState } from "react";
 
 type ResultsDashboardProps = {
   qualification: QualificationResult;
@@ -28,6 +41,72 @@ type ResultsDashboardProps = {
 
 function formatScore(value: number, decimals = 1): string {
   return value.toFixed(decimals).replace(".", ",");
+}
+
+function InfoTip({ infoKey }: { infoKey: keyof typeof BIOMARKER_INFO }) {
+  const [open, setOpen] = useState(false);
+  const info = BIOMARKER_INFO[infoKey];
+  if (!info) return null;
+
+  return (
+    <span className="relative inline-flex">
+      <button
+        type="button"
+        aria-label={`Informacja o badaniu: ${info.title}`}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-5 w-5 items-center justify-center rounded-full text-ll-blue hover:bg-ll-soft-blue"
+      >
+        <Info className="h-3.5 w-3.5" />
+      </button>
+      {open && (
+        <span className="absolute left-0 top-6 z-20 w-64 rounded-xl border border-ll-gray-light bg-ll-white p-3 text-left shadow-elevated sm:w-72">
+          <p className="text-xs font-semibold text-ll-navy">{info.title}</p>
+          <p className="mt-1 text-xs leading-relaxed text-ll-navy/75">
+            {info.description}
+          </p>
+          <button
+            type="button"
+            className="mt-2 text-[11px] font-medium text-ll-blue"
+            onClick={() => setOpen(false)}
+          >
+            Zamknij
+          </button>
+        </span>
+      )}
+    </span>
+  );
+}
+
+function CommentList({ comments }: { comments: ClinicalComment[] }) {
+  if (comments.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      {comments.map((comment, index) => (
+        <div
+          key={index}
+          className={cn(
+            "rounded-xl border px-3 py-2.5 text-sm leading-relaxed",
+            comment.severity === "urgent"
+              ? "border-ll-red/25 bg-ll-red/5 text-ll-navy"
+              : comment.severity === "attention"
+                ? "border-amber-200 bg-amber-50/60 text-ll-navy"
+                : "border-ll-blue/20 bg-ll-soft-blue/40 text-ll-navy",
+          )}
+        >
+          {comment.severity !== "info" && (
+            <AlertTriangle
+              className={cn(
+                "mb-1.5 h-3.5 w-3.5",
+                comment.severity === "urgent" ? "text-ll-red" : "text-amber-600",
+              )}
+            />
+          )}
+          <p>{comment.text}</p>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function CarelessRespondingView({
@@ -77,6 +156,26 @@ function CarelessRespondingView({
   );
 }
 
+function ResultRow({
+  label,
+  value,
+  infoKey,
+}: {
+  label: string;
+  value: string;
+  infoKey?: keyof typeof BIOMARKER_INFO;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3 rounded-lg bg-ll-gray/40 px-3 py-2.5">
+      <div className="flex items-center gap-1.5">
+        <dt className="text-xs text-ll-muted">{label}</dt>
+        {infoKey && <InfoTip infoKey={infoKey} />}
+      </div>
+      <dd className="text-sm font-medium text-ll-navy">{value}</dd>
+    </div>
+  );
+}
+
 export function ResultsDashboard({
   qualification,
   demographics,
@@ -87,13 +186,13 @@ export function ResultsDashboard({
 }: ResultsDashboardProps) {
   const {
     qualified,
-    metCriteria,
     cbiScores,
     cbiClinicalComment,
     bloodMetrics,
-    dheaSLowerLimit,
     dataQualityFlags,
   } = qualification;
+
+  const [isExporting, setIsExporting] = useState(false);
 
   const hasDataQualityIssues = dataQualityFlags.length > 0;
 
@@ -103,11 +202,10 @@ export function ResultsDashboard({
     );
   }
 
-  const flaggedBiomarkers = getFlaggedBiomarkers(
+  const clinical = buildPatientClinicalSummary(
     demographics,
     bloodMarkers,
     bloodMetrics,
-    dheaSLowerLimit,
   );
 
   const cbiSeverityClass =
@@ -118,6 +216,34 @@ export function ResultsDashboard({
         : cbiScores.total >= 50
           ? "text-ll-blue"
           : "text-ll-navy";
+
+  async function downloadPdf() {
+    setIsExporting(true);
+    try {
+      registerPdfFonts();
+      const blob = await pdf(
+        <PatientResultsPdfDocument
+          demographics={demographics}
+          bloodMarkers={bloodMarkers}
+          qualification={qualification}
+          clinical={clinical}
+          generatedAt={format(new Date(), "dd.MM.yyyy HH:mm")}
+        />,
+      ).toBlob();
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `raport-kwalifikacja-${format(new Date(), "yyyy-MM-dd")}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("Patient PDF export failed:", error);
+      alert("Nie udało się wygenerować PDF. Spróbuj ponownie.");
+    } finally {
+      setIsExporting(false);
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -142,19 +268,20 @@ export function ResultsDashboard({
             <h2 className="text-xl font-semibold text-ll-navy">
               {qualified
                 ? "Kwalifikujesz się do warsztatów Lifestyle Medicine"
-                : "Nie spełniasz kryteriów kwalifikacji do programu"}
+                : "Nie spełniasz obecnie kryteriów kwalifikacji do programu"}
             </h2>
             <p className="text-sm leading-relaxed text-ll-navy/70">
               {qualified ? (
                 <>
-                  Przekroczyłeś/aś co najmniej jeden próg EBM wymagający flagowania.
-                  Nasz zespół skontaktuje się w sprawie udziału w warsztatach. To
-                  wstępna ocena kwalifikacyjna — nie zastępuje konsultacji lekarskiej.
+                  Na podstawie wprowadzonych danych spełniasz wstępne kryteria udziału.
+                  Nasz zespół może skontaktować się w sprawie warsztatów. To wstępna
+                  ocena kwalifikacyjna — nie zastępuje konsultacji lekarskiej.
                 </>
               ) : (
                 <>
-                  Żaden z progów EBM nie został przekroczony. Zachęcamy do dalszej
-                  profilaktyki i regularnych badań kontrolnych u lekarza prowadzącego.
+                  Na podstawie wprowadzonych danych nie przekroczono progów kwalifikacji.
+                  Zachęcamy do dalszej profilaktyki i regularnych badań kontrolnych u
+                  lekarza prowadzącego.
                 </>
               )}
             </p>
@@ -206,7 +333,7 @@ export function ResultsDashboard({
             </div>
           </div>
           <div className="rounded-xl border border-ll-gray-light bg-ll-soft-blue/30 p-4">
-            <p className="text-sm font-semibold text-ll-navy">Komentarz kliniczny</p>
+            <p className="text-sm font-semibold text-ll-navy">Komentarz</p>
             <p className="mt-1 text-sm leading-relaxed text-ll-navy/75">
               {cbiClinicalComment}
             </p>
@@ -216,123 +343,133 @@ export function ResultsDashboard({
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Podsumowanie biomarkerów</CardTitle>
+          <CardTitle className="text-base">Morfologia</CardTitle>
           <CardDescription>
-            Wskaźnik TG/HDL oraz parametry przekraczające progi EBM
+            Hemoglobina i MCV — kliknij ikonę informacji przy parametrze, aby przeczytać
+            opis badania
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div
-            className={cn(
-              "rounded-xl border p-4",
-              bloodMetrics.tgHdlRatio > 2.0
-                ? "border-ll-red/30 bg-ll-red/5"
-                : "border-ll-gray-light bg-ll-gray/30",
-            )}
-          >
-            <p className="text-sm text-ll-muted">Stosunek TG / HDL</p>
-            <p
-              className={cn(
-                "text-2xl font-semibold",
-                bloodMetrics.tgHdlRatio > 2.0 ? "text-ll-red" : "text-ll-navy",
-              )}
-            >
-              {formatScore(bloodMetrics.tgHdlRatio, 2)}
-            </p>
-            {bloodMetrics.tgHdlRatio > 2.0 && (
-              <p className="mt-1 text-xs font-medium text-ll-red">
-                Próg EBM przekroczony (&gt; 2,0)
-              </p>
-            )}
-          </div>
-
-          {flaggedBiomarkers.length > 0 ? (
-            <div className="space-y-2">
-              <p className="flex items-center gap-2 text-sm font-semibold text-ll-red">
-                <AlertTriangle className="h-4 w-4" />
-                Parametry poza progami EBM
-              </p>
-              <ul className="space-y-2">
-                {flaggedBiomarkers.map((flag) => (
-                  <li
-                    key={flag.key}
-                    className="rounded-xl border border-ll-red/20 bg-ll-red/5 px-4 py-3"
-                  >
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-medium text-ll-navy">{flag.label}</span>
-                      <span className="text-sm font-bold text-ll-red">{flag.value}</span>
-                    </div>
-                    <p className="mt-1 text-xs text-ll-navy/60">{flag.reason}</p>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <p className="text-sm text-ll-muted">
-              Żaden biomarker nie przekroczył progów EBM.
-            </p>
+        <CardContent className="space-y-3">
+          <dl className="grid gap-3 sm:grid-cols-2">
+            <ResultRow
+              label="Hemoglobina (Hb)"
+              value={`${formatScore(bloodMarkers.hemoglobin, 2)} g/dL`}
+              infoKey="hemoglobin"
+            />
+            <ResultRow
+              label="MCV"
+              value={`${formatScore(bloodMarkers.mcv, 1)} fL`}
+              infoKey="mcv"
+            />
+          </dl>
+          <CommentList comments={clinical.morphology} />
+          {clinical.morphology.length > 0 && (
+            <p className="text-xs leading-relaxed text-ll-muted">{MEDICAL_DISCLAIMER}</p>
           )}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Kryteria kwalifikacyjne EBM</CardTitle>
-          <CardDescription>
-            Kwalifikacja przy spełnieniu co najmniej jednego warunku
-          </CardDescription>
+          <CardTitle className="text-base">Lipidogram</CardTitle>
         </CardHeader>
-        <CardContent>
-          <ul className="space-y-2.5">
-            {(Object.entries(CRITERION_LABELS) as [keyof typeof CRITERION_LABELS, string][]).map(
-              ([key, label]) => {
-                const met = metCriteria.includes(key);
-                return (
-                  <li key={key} className="flex items-center gap-3 text-sm">
-                    <span
-                      className={cn(
-                        "h-2 w-2 shrink-0 rounded-full",
-                        met ? "bg-ll-red" : "bg-ll-muted/50",
-                      )}
-                    />
-                    <span className={cn(met ? "font-semibold text-ll-navy" : "text-ll-muted")}>
-                      {label}
-                    </span>
-                  </li>
-                );
-              },
-            )}
-          </ul>
+        <CardContent className="space-y-3">
+          <dl className="grid gap-3 sm:grid-cols-2">
+            <ResultRow
+              label="Cholesterol całkowity"
+              value={`${formatScore(bloodMarkers.totalCholesterol, 1)} mg/dL`}
+              infoKey="totalCholesterol"
+            />
+            <ResultRow
+              label="LDL"
+              value={`${formatScore(bloodMarkers.ldlCholesterol, 1)} mg/dL`}
+              infoKey="ldlCholesterol"
+            />
+            <ResultRow
+              label="HDL"
+              value={`${formatScore(bloodMarkers.hdlCholesterol, 1)} mg/dL`}
+              infoKey="hdlCholesterol"
+            />
+            <ResultRow
+              label="Trójglicerydy"
+              value={`${formatScore(bloodMarkers.triglycerides, 1)} mg/dL`}
+              infoKey="triglycerides"
+            />
+            <ResultRow
+              label="Stosunek TG/HDL"
+              value={formatScore(bloodMetrics.tgHdlRatio, 2)}
+              infoKey="tgHdlRatio"
+            />
+          </dl>
+          {clinical.lipid && <CommentList comments={[clinical.lipid]} />}
+          {clinical.lipid && (
+            <p className="text-xs leading-relaxed text-ll-muted">{MEDICAL_DISCLAIMER}</p>
+          )}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Wprowadzone wyniki badań</CardTitle>
+          <CardTitle className="text-base">HbA1c</CardTitle>
         </CardHeader>
-        <CardContent>
-          <dl className="grid gap-4 text-sm sm:grid-cols-2">
-            {[
-              ["Hemoglobina", `${formatScore(bloodMarkers.hemoglobin, 2)} g/dL`],
-              ["Cholesterol całkowity", `${formatScore(bloodMarkers.totalCholesterol, 2)} mg/dL`],
-              ["LDL", `${formatScore(bloodMarkers.ldlCholesterol, 2)} mg/dL`],
-              ["HDL", `${formatScore(bloodMarkers.hdlCholesterol, 2)} mg/dL`],
-              ["Trójglicerydy", `${formatScore(bloodMarkers.triglycerides, 2)} mg/dL`],
-              ["HbA1c", `${formatScore(bloodMarkers.hba1c, 2)}%`],
-              [
-                "DHEA-S",
-                `${formatScore(bloodMarkers.dheaS, 2)} µg/dL (norma dolna: ${dheaSLowerLimit})`,
-              ],
-              ["TSH", `${formatScore(bloodMarkers.tsh, 2)} µIU/mL`],
-              ["fT3", `${formatScore(bloodMarkers.ft3, 2)} pg/mL`],
-              ["fT4", `${formatScore(bloodMarkers.ft4, 2)} ng/dL`],
-            ].map(([label, value]) => (
-              <div key={label} className="rounded-lg bg-ll-gray/40 px-3 py-2">
-                <dt className="text-xs text-ll-muted">{label}</dt>
-                <dd className="font-medium text-ll-navy">{value}</dd>
-              </div>
-            ))}
+        <CardContent className="space-y-3">
+          <ResultRow
+            label="Hemoglobina glikowana"
+            value={`${formatScore(bloodMarkers.hba1c, 2)}%`}
+            infoKey="hba1c"
+          />
+          {clinical.hba1c && <CommentList comments={[clinical.hba1c]} />}
+          {clinical.hba1c && (
+            <p className="text-xs leading-relaxed text-ll-muted">{MEDICAL_DISCLAIMER}</p>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Tarczyca</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <dl className="grid gap-3 sm:grid-cols-2">
+            <ResultRow
+              label="TSH"
+              value={`${formatScore(bloodMarkers.tsh, 2)} µIU/mL`}
+              infoKey="tsh"
+            />
+            <ResultRow
+              label="fT3"
+              value={`${formatScore(bloodMarkers.ft3, 2)} pg/mL`}
+              infoKey="ft3"
+            />
+            <ResultRow
+              label="fT4"
+              value={`${formatScore(bloodMarkers.ft4, 2)} ng/dL`}
+              infoKey="ft4"
+            />
           </dl>
+          <CommentList comments={clinical.thyroid.comments} />
+          <div className="rounded-xl border border-ll-gray-light bg-ll-gray/40 px-3 py-2.5 text-sm leading-relaxed text-ll-navy/80">
+            <p className="font-semibold text-ll-navy">Czy wiesz, że?</p>
+            <p className="mt-1">{clinical.thyroid.tip}</p>
+          </div>
+          <p className="text-xs leading-relaxed text-ll-muted">{MEDICAL_DISCLAIMER}</p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">DHEA-S</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <ResultRow
+            label="DHEA-S"
+            value={`${formatScore(bloodMarkers.dheaS, 1)} µg/dL (dolna granica: ${clinical.dheaSLowerLimit})`}
+            infoKey="dheaS"
+          />
+          {clinical.dheaS && <CommentList comments={[clinical.dheaS]} />}
+          {clinical.dheaS && (
+            <p className="text-xs leading-relaxed text-ll-muted">{MEDICAL_DISCLAIMER}</p>
+          )}
         </CardContent>
       </Card>
 
@@ -342,7 +479,24 @@ export function ResultsDashboard({
         </p>
       )}
 
-      <div className="flex justify-center pt-2">
+      <div className="flex flex-col items-center justify-center gap-3 pt-2 sm:flex-row">
+        <Button
+          type="button"
+          onClick={() => void downloadPdf()}
+          disabled={isExporting || isSubmitting}
+        >
+          {isExporting ? (
+            <>
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              Generowanie PDF...
+            </>
+          ) : (
+            <>
+              <Download className="mr-2 h-4 w-4" />
+              Pobierz raport PDF
+            </>
+          )}
+        </Button>
         <Button variant="outline" onClick={onRestart} disabled={isSubmitting}>
           Wypełnij formularz ponownie
         </Button>

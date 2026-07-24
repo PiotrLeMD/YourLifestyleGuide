@@ -1,13 +1,31 @@
 "use client";
 
-import { InvitationGenerator } from "@/components/admin/InvitationGenerator";
-import { AggregateReportModal } from "@/components/admin/AggregateReport";
 import { Button } from "@/components/ui/Button";
 import { getLinkStatus, getSurveyUrl, updateOrganization } from "@/services/organizationService";
 import type { OrganizationWithStats } from "@/types/organization";
 import { format, parseISO } from "date-fns";
 import { BarChart3, Check, Copy, ToggleLeft, ToggleRight } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useState } from "react";
+
+const InvitationGenerator = dynamic(
+  () =>
+    import("@/components/admin/InvitationGenerator").then((mod) => mod.InvitationGenerator),
+  {
+    ssr: false,
+    loading: () => (
+      <Button type="button" variant="outline" className="h-8 px-2.5 text-xs" disabled>
+        Zaproszenie
+      </Button>
+    ),
+  },
+);
+
+const AggregateReportModal = dynamic(
+  () =>
+    import("@/components/admin/AggregateReport").then((mod) => mod.AggregateReportModal),
+  { ssr: false },
+);
 
 type OrganizationTableProps = {
   organizations: OrganizationWithStats[];

@@ -83,6 +83,7 @@ export function QualificationForm({
       iri: undefined,
       bloodMarkers: {
         hemoglobin: "",
+        mcv: "",
         totalCholesterol: "",
         ldlCholesterol: "",
         hdlCholesterol: "",

@@ -80,6 +80,7 @@ export const demographicsSchema = z.object({
 
 export const bloodMarkersSchema = z.object({
   hemoglobin: decimalField("Hemoglobina"),
+  mcv: decimalField("MCV"),
   totalCholesterol: decimalField("Cholesterol całkowity (TC)"),
   ldlCholesterol: decimalField("Cholesterol LDL"),
   hdlCholesterol: decimalField("Cholesterol HDL"),

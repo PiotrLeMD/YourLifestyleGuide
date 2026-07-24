@@ -6,6 +6,9 @@ import type {
   Gender,
   IriFormValue,
 } from "./schema";
+import { getCbiClinicalComment } from "./clinicalComments";
+
+export { getCbiClinicalComment };
 
 export const IRI_QUESTION_TEXT =
   "Abyśmy wiedzieli, że dokładnie czytasz formularz, wybierz w tym miejscu odpowiedź 'Czasami'.";
@@ -133,19 +136,6 @@ export function calculateCbiScores(cbi: CbiFormValues): CbiScores {
     total: average(Object.values(questionScores)),
     questionScores,
   };
-}
-
-export function getCbiClinicalComment(total: number): string {
-  if (total >= 100) {
-    return "Ciężkie wypalenie. Konieczna jest natychmiastowa konsultacja lekarska i wsparcie.";
-  }
-  if (total >= 75) {
-    return "Wysokie wypalenie. Zalecana jest pilna interwencja w zakresie medycyny stylu życia.";
-  }
-  if (total >= 50) {
-    return "Umiarkowane wypalenie. Wskazane są działania prewencyjne i optymalizacja stylu życia.";
-  }
-  return "Brak lub niskie wypalenie. Twój poziom stresu wydaje się być dobrze zarządzany.";
 }
 
 export type BloodMetrics = {
@@ -332,12 +322,19 @@ export function getFlaggedBiomarkers(
 ): FlaggedBiomarker[] {
   const flags: FlaggedBiomarker[] = [];
 
-  if (bloodMarkers.hba1c >= 5.7) {
+  if (bloodMarkers.hba1c >= 6.5) {
     flags.push({
       key: "hba1c",
       label: "HbA1c",
       value: `${bloodMarkers.hba1c.toFixed(1).replace(".", ",")}%`,
-      reason: "≥ 5,7% — wskazanie na stan przedcukrzycowy/cukrzycę",
+      reason: "Wartość sugerująca rozpoznanie cukrzycy — konieczna konsultacja lekarska",
+    });
+  } else if (bloodMarkers.hba1c >= 5.7) {
+    flags.push({
+      key: "hba1c",
+      label: "HbA1c",
+      value: `${bloodMarkers.hba1c.toFixed(1).replace(".", ",")}%`,
+      reason: "Wartość nasuwająca podejrzenie stanu przedcukrzycowego",
     });
   }
 
@@ -346,7 +343,7 @@ export function getFlaggedBiomarkers(
       key: "tgHdlRatio",
       label: "Stosunek TG/HDL",
       value: bloodMetrics.tgHdlRatio.toFixed(2).replace(".", ","),
-      reason: "> 2,0 — silny marker insulinooporności",
+      reason: "Podwyższony stosunek TG/HDL — warto pogłębić diagnostykę metaboliczną",
     });
   }
 
@@ -356,7 +353,7 @@ export function getFlaggedBiomarkers(
       key: "hemoglobin",
       label: "Hemoglobina (Hb)",
       value: `${bloodMarkers.hemoglobin.toFixed(1).replace(".", ",")} g/dL`,
-      reason: `< ${hbThreshold} g/dL — wskazanie na anemię jako powód zmęczenia`,
+      reason: `Poniżej typowego zakresu (< ${hbThreshold} g/dL) — możliwy związek z niedokrwistością`,
     });
   }
 
@@ -365,7 +362,7 @@ export function getFlaggedBiomarkers(
       key: "tsh",
       label: "TSH",
       value: `${bloodMarkers.tsh.toFixed(2).replace(".", ",")} µIU/mL`,
-      reason: "Poza zakresem 0,4–4,0 µIU/mL — zaburzenie czynności tarczycy",
+      reason: "Wynik poza typowym zakresem — możliwy związek z zaburzeniem funkcji tarczycy",
     });
   }
 
@@ -374,7 +371,7 @@ export function getFlaggedBiomarkers(
       key: "dheaS",
       label: "DHEA-S",
       value: `${bloodMarkers.dheaS.toFixed(1).replace(".", ",")} µg/dL`,
-      reason: `< ${dheaSLowerLimit} µg/dL — możliwe wyczerpanie nadnerczy / przewlekły stres`,
+      reason: `Poniżej dolnej granicy normy wiekowej (< ${dheaSLowerLimit} µg/dL)`,
     });
   }
 
